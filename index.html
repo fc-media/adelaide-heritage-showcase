@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <title>Private Property Showcase &amp; Archive</title>
+  <style>
+    *,*::before,*::after{box-sizing:border-box}
+    html,body{margin:0;padding:0;min-height:100vh;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:linear-gradient(135deg,#0f1720 0%,#1d2c3a 55%,#12202c 100%);color:#f3f4f6;display:flex;align-items:center;justify-content:center}
+    .gate{width:min(430px,92vw);background:#fff;color:#1e2932;border-radius:16px;padding:34px 28px;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+    .brand{display:flex;align-items:center;gap:10px;margin-bottom:18px}
+    .dot{width:34px;height:34px;border-radius:50%;background:#e4002b;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+    .dot svg{width:19px;height:19px;fill:#fff}
+    .wm{font-size:18px;font-weight:800;letter-spacing:-.02em}
+    .wm span{color:#e4002b}
+    h1{margin:0 0 6px;font-size:21px;font-weight:800;letter-spacing:-.015em}
+    p{margin:0 0 18px;font-size:13.5px;color:#5a6772;line-height:1.5}
+    .field{position:relative;margin-bottom:12px}
+    input[type=password],input[type=text]{width:100%;padding:12px 46px 12px 14px;border:1.5px solid #d5dbe1;border-radius:10px;font-size:15px;outline:none;transition:border-color .15s}
+    input:focus{border-color:#e4002b}
+    .eye{position:absolute;right:10px;top:50%;transform:translateY(-50%);border:none;background:none;color:#5a6772;cursor:pointer;font-size:12px;font-weight:700}
+    .go{width:100%;padding:12px;border:none;border-radius:10px;background:#e4002b;color:#fff;font-size:15px;font-weight:700;cursor:pointer;transition:background .15s}
+    .go:hover{background:#c00024}
+    .go:disabled{opacity:.65;cursor:wait}
+    .err{color:#b42318;font-size:13px;font-weight:600;margin-top:10px;min-height:18px}
+    .prog-wrap{display:none;margin-top:14px}
+    .prog-bar{height:7px;background:#eceef1;border-radius:999px;overflow:hidden}
+    .prog-fill{height:100%;width:0%;background:#e4002b;transition:width .2s}
+    .prog-lbl{font-size:12px;color:#5a6772;margin-top:6px}
+    .foot{margin-top:16px;padding-top:12px;border-top:1px solid #eceef1;font-size:11.5px;color:#6c7883;text-align:center}
+  </style>
+</head>
+<body>
+  <div id="gate-root" class="gate">
+    <div class="brand">
+      <div class="dot"><svg viewBox="0 0 24 24"><path d="M12 3.2L3 10.6h2.4V20h5.1v-5.5h3V20h5.1v-9.4H21L12 3.2z"/></svg></div>
+      <div class="wm">Private <span>Showcase</span></div>
+    </div>
+    <h1>Protected Residence Archive</h1>
+    <p>Enter the access password to decrypt the listing showcase, comparison gallery, floorplans, and historical archive in your browser.</p>
+    <form id="unlock-form">
+      <div class="field">
+        <input id="pw" type="password" placeholder="Access password" autocomplete="current-password" required autofocus>
+        <button type="button" class="eye" id="toggle-eye">Show</button>
+      </div>
+      <button type="submit" class="go" id="go-btn">Unlock Showcase</button>
+    </form>
+    <div class="err" id="err"></div>
+    <div class="prog-wrap" id="prog-wrap">
+      <div class="prog-bar"><div class="prog-fill" id="prog-fill"></div></div>
+      <div class="prog-lbl" id="prog-lbl">Preparing decryption…</div>
+    </div>
+    <div class="foot">Client-side AES-256-GCM · PBKDF2-SHA256 (250,000 rounds) · Zero plaintext stored</div>
+  </div>
+  <div id="app" style="display:none;width:100%"></div>
+  <script>
+  (function(){
+    const CHUNKS = ["m_01.enc", "m_02.enc", "m_03.enc", "m_04.enc", "m_05.enc", "m_06.enc"];
+    const SALT_HEX = "a67cf4f88c56800190abcc3aa6c9f083";
+    const ITERS = 250000;
+    const SKEY = "ps_aes_raw_v1";
+
+    const $ = (id) => document.getElementById(id);
+    $("toggle-eye").onclick = () => {
+      const p = $("pw");
+      const show = p.type === "password";
+      p.type = show ? "text" : "password";
+      $("toggle-eye").textContent = show ? "Hide" : "Show";
+    };
+
+    function hexToBytes(hex) {
+      const arr = new Uint8Array(hex.length / 2);
+      for (let i = 0; i < arr.length; i++) arr[i] = parseInt(hex.substr(i * 2, 2), 16);
+      return arr;
+    }
+    function bufToB64(buf) {
+      const b = new Uint8Array(buf); let s = "";
+      for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+      return btoa(s);
+    }
+    function b64ToBuf(s) {
+      const bin = atob(s); const b = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+      return b;
+    }
+
+    async function deriveKey(password) {
+      const enc = new TextEncoder();
+      const base = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits", "deriveKey"]);
+      return crypto.subtle.deriveKey(
+        { name: "PBKDF2", salt: hexToBytes(SALT_HEX), iterations: ITERS, hash: "SHA-256" },
+        base, { name: "AES-GCM", length: 256 }, true, ["decrypt"]
+      );
+    }
+
+    async function decryptAsset(url, key) {
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) throw new Error("Asset HTTP " + res.status);
+      const raw = new Uint8Array(await res.arrayBuffer());
+      if (raw.length < 48 || String.fromCharCode(raw[0],raw[1],raw[2],raw[3]) !== "AG26") throw new Error("Invalid envelope");
+      const iv = raw.slice(20, 32);
+      const ct = raw.slice(32);
+      return crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ct);
+    }
+
+    function unpackRecords(buf, mapOut) {
+      const dv = new DataView(buf);
+      const u8 = new Uint8Array(buf);
+      const dec = new TextDecoder();
+      let off = 0;
+      const count = dv.getUint32(off); off += 4;
+      for (let i = 0; i < count; i++) {
+        const nl = dv.getUint32(off); off += 4;
+        const name = dec.decode(u8.subarray(off, off + nl)); off += nl;
+        const ml = dv.getUint32(off); off += 4;
+        const mime = dec.decode(u8.subarray(off, off + ml)); off += ml;
+        const dl = dv.getUint32(off); off += 4;
+        const slice = u8.slice(off, off + dl); off += dl;
+        mapOut[name] = URL.createObjectURL(new Blob([slice], { type: mime }));
+      }
+    }
+
+    async function unlockWithKey(key) {
+      $("err").textContent = "";
+      $("go-btn").disabled = true;
+      $("prog-wrap").style.display = "block";
+      $("prog-fill").style.width = "10%";
+      $("prog-lbl").textContent = "Verifying key & decrypting core application…";
+      const coreBuf = await decryptAsset("./assets/core.enc", key);
+      const core = JSON.parse(new TextDecoder().decode(coreBuf));
+      $("prog-fill").style.width = "22%";
+
+      const assetMap = {};
+      for (let i = 0; i < CHUNKS.length; i++) {
+        $("prog-lbl").textContent = `Decrypting gallery bundle ${i + 1} of ${CHUNKS.length}…`;
+        const b = await decryptAsset("./assets/" + CHUNKS[i], key);
+        unpackRecords(b, assetMap);
+        $("prog-fill").style.width = `${22 + Math.round(((i + 1) / CHUNKS.length) * 76)}%`;
+      }
+
+      // Inject CSS & JS, cache exported key in sessionStorage, mount SPA
+      try {
+        const raw = await crypto.subtle.exportKey("raw", key);
+        sessionStorage.setItem(SKEY, bufToB64(raw));
+      } catch (_) {}
+
+      const st = document.createElement("style");
+      st.textContent = core.css;
+      document.head.appendChild(st);
+      document.body.style.display = "block";
+      document.body.style.background = "#f6f5f7";
+      $("gate-root").style.display = "none";
+      $("app").style.display = "block";
+      document.title = core.history_data.property.address + ", " + core.history_data.property.suburb + " — Premiere Showcase & Archive";
+
+      (0, eval)(core.hist_js);
+      (0, eval)(core.rea_js);
+      window.renderPortalApp($("app"), assetMap, core.history_data, {
+        onLock: () => {
+          sessionStorage.removeItem(SKEY);
+          location.reload();
+        }
+      });
+    }
+
+    $("unlock-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const key = await deriveKey($("pw").value);
+        await unlockWithKey(key);
+      } catch (err) {
+        $("go-btn").disabled = false;
+        $("prog-wrap").style.display = "none";
+        $("err").textContent = "Incorrect password or decryption failed. Please try again.";
+      }
+    });
+
+    // Auto-resume within same browser tab session
+    const cached = sessionStorage.getItem(SKEY);
+    if (cached) {
+      crypto.subtle.importKey("raw", b64ToBuf(cached), { name: "AES-GCM" }, true, ["decrypt"])
+        .then((k) => unlockWithKey(k))
+        .catch(() => { sessionStorage.removeItem(SKEY); $("go-btn").disabled = false; $("prog-wrap").style.display = "none"; });
+    }
+  })();
+  </script>
+</body>
+</html>
