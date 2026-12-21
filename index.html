@@ -22,6 +22,9 @@
     input[type=password],input[type=text]{width:100%;padding:12px 46px 12px 14px;border:1.5px solid #d5dbe1;border-radius:10px;font-size:15px;outline:none;transition:border-color .15s}
     input:focus{border-color:#e4002b}
     .eye{position:absolute;right:10px;top:50%;transform:translateY(-50%);border:none;background:none;color:#5a6772;cursor:pointer;font-size:12px;font-weight:700}
+    .rem-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 14px;font-size:13px;color:#475460;user-select:none}
+    .rem-lbl{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:500}
+    .rem-lbl input[type=checkbox]{width:16px;height:16px;accent-color:#e4002b;cursor:pointer;margin:0;flex-shrink:0}
     .go{width:100%;padding:12px;border:none;border-radius:10px;background:#e4002b;color:#fff;font-size:15px;font-weight:700;cursor:pointer;transition:background .15s}
     .go:hover{background:#c00024}
     .go:disabled{opacity:.65;cursor:wait}
@@ -41,10 +44,14 @@
     </div>
     <h1>Protected Residence Archive</h1>
     <p>Enter the access password to decrypt the listing showcase, comparison gallery, floorplans, and historical archive in your browser.</p>
-    <form id="unlock-form">
+    <form id="unlock-form" autocomplete="on">
+      <input type="text" name="username" value="showcase" autocomplete="username" tabindex="-1" aria-hidden="true" style="position:absolute;opacity:0;pointer-events:none;width:1px;height:1px">
       <div class="field">
-        <input id="pw" type="password" placeholder="Access password" autocomplete="current-password" required autofocus>
+        <input id="pw" name="password" type="password" placeholder="Access password" autocomplete="current-password" required autofocus>
         <button type="button" class="eye" id="toggle-eye">Show</button>
+      </div>
+      <div class="rem-row">
+        <label class="rem-lbl"><input type="checkbox" id="remember-pw" checked> Remember password on this device</label>
       </div>
       <button type="submit" class="go" id="go-btn">Unlock Showcase</button>
     </form>
@@ -59,11 +66,35 @@
   <script>
   (function(){
     const CHUNKS = ["m_01.enc", "m_02.enc", "m_03.enc", "m_04.enc", "m_05.enc", "m_06.enc"];
-    const SALT_HEX = "b383b42fb1fc70d2701aea234de6fb6b";
+    const SALT_HEX = "b6d4ecd27bdd30c03468c0883afd814d";
     const ITERS = 250000;
-    const SKEY = "ps_aes_raw_v1";
+    const SKEY = "ps_aes_raw_v2";
+    const LKEY = "ps_aes_rem_v2";
+    const LPW  = "ps_pw_rem_v2";
 
     const $ = (id) => document.getElementById(id);
+    function clearSavedAuth() {
+      try { sessionStorage.removeItem(SKEY); } catch (_) {}
+      try { localStorage.removeItem(LKEY); localStorage.removeItem(LPW); } catch (_) {}
+    }
+    function saveAuth(rawBuf, remember, plainPw) {
+      const b64 = bufToB64(rawBuf);
+      try { sessionStorage.setItem(SKEY, JSON.stringify({ s: SALT_HEX, k: b64 })); } catch (_) {}
+      if (remember) {
+        try {
+          localStorage.setItem(LKEY, JSON.stringify({ s: SALT_HEX, k: b64 }));
+          if (plainPw) localStorage.setItem(LPW, btoa(unescape(encodeURIComponent(plainPw))));
+        } catch (_) {}
+      } else {
+        try { localStorage.removeItem(LKEY); localStorage.removeItem(LPW); } catch (_) {}
+      }
+    }
+    function readSavedPassword() {
+      try {
+        const v = localStorage.getItem(LPW);
+        return v ? decodeURIComponent(escape(atob(v))) : "";
+      } catch (_) { return ""; }
+    }
     $("toggle-eye").onclick = () => {
       const p = $("pw");
       const show = p.type === "password";
@@ -123,7 +154,7 @@
       }
     }
 
-    async function unlockWithKey(key) {
+    async function unlockWithKey(key, remember, plainPw) {
       $("err").textContent = "";
       $("go-btn").disabled = true;
       $("prog-wrap").style.display = "block";
@@ -141,10 +172,10 @@
         $("prog-fill").style.width = `${22 + Math.round(((i + 1) / CHUNKS.length) * 76)}%`;
       }
 
-      // Inject CSS & JS, cache exported key in sessionStorage, mount SPA
+      // Inject CSS & JS, cache exported key in sessionStorage (+ localStorage if remembered), mount SPA
       try {
         const raw = await crypto.subtle.exportKey("raw", key);
-        sessionStorage.setItem(SKEY, bufToB64(raw));
+        saveAuth(raw, !!remember, plainPw || "");
       } catch (_) {}
 
       const st = document.createElement("style");
@@ -160,7 +191,7 @@
       (0, eval)(core.rea_js);
       window.renderPortalApp($("app"), assetMap, core.history_data, {
         onLock: () => {
-          sessionStorage.removeItem(SKEY);
+          clearSavedAuth();
           location.reload();
         }
       });
@@ -168,9 +199,11 @@
 
     $("unlock-form").addEventListener("submit", async (e) => {
       e.preventDefault();
+      const pwVal = $("pw").value;
+      const remember = $("remember-pw") ? $("remember-pw").checked : false;
       try {
-        const key = await deriveKey($("pw").value);
-        await unlockWithKey(key);
+        const key = await deriveKey(pwVal);
+        await unlockWithKey(key, remember, remember ? pwVal : "");
       } catch (err) {
         $("go-btn").disabled = false;
         $("prog-wrap").style.display = "none";
@@ -178,13 +211,39 @@
       }
     });
 
-    // Auto-resume within same browser tab session
-    const cached = sessionStorage.getItem(SKEY);
-    if (cached) {
-      crypto.subtle.importKey("raw", b64ToBuf(cached), { name: "AES-GCM" }, true, ["decrypt"])
-        .then((k) => unlockWithKey(k))
-        .catch(() => { sessionStorage.removeItem(SKEY); $("go-btn").disabled = false; $("prog-wrap").style.display = "none"; });
-    }
+    // Auto-resume from same-tab session or remembered device storage (even across site rebuilds)
+    (async function autoResume() {
+      const tryCachedKey = async (rawStr, rememberFlag) => {
+        if (!rawStr) return false;
+        const parsed = JSON.parse(rawStr);
+        if (!parsed || parsed.s !== SALT_HEX || !parsed.k) return false;
+        const k = await crypto.subtle.importKey("raw", b64ToBuf(parsed.k), { name: "AES-GCM" }, true, ["decrypt"]);
+        await unlockWithKey(k, rememberFlag, rememberFlag ? readSavedPassword() : "");
+        return true;
+      };
+      try {
+        if (await tryCachedKey(sessionStorage.getItem(SKEY), !!localStorage.getItem(LKEY))) return;
+      } catch (_) {
+        try { sessionStorage.removeItem(SKEY); } catch (__) {}
+      }
+      try {
+        if (await tryCachedKey(localStorage.getItem(LKEY), true)) return;
+      } catch (_) {}
+      // If site salt rotated after an update, re-derive silently from remembered password
+      const savedPw = readSavedPassword();
+      if (savedPw) {
+        $("pw").value = savedPw;
+        try {
+          const key = await deriveKey(savedPw);
+          await unlockWithKey(key, true, savedPw);
+          return;
+        } catch (_) {
+          clearSavedAuth();
+        }
+      }
+      $("go-btn").disabled = false;
+      $("prog-wrap").style.display = "none";
+    })();
   })();
   </script>
 </body>
